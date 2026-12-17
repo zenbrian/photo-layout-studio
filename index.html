@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Photo Layout Studio</title>
 <style>
   :root {
@@ -110,6 +110,41 @@
   .drop { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 20; }
   .drop div { padding: 18px 28px; border-radius: 22px; font-size: 15px; font-weight: 600; }
   body.dragging .drop { display: flex; }
+  .grab { display: none; }
+
+  /* ---- tablet ---- */
+  @media (max-width: 1000px) {
+    :root { --side: 264px; }
+    .dock { max-width: calc(100vw - var(--side) - 48px); overflow-x: auto; scrollbar-width: none; }
+    .dock::-webkit-scrollbar { display: none; }
+    .fx canvas { width: 46px; height: 58px; }
+  }
+
+  /* ---- phone: inspector becomes a bottom sheet ---- */
+  @media (max-width: 760px) {
+    :root { --sheet-closed: 70px; --sheet-open: min(58vh, 540px); --safe-b: env(safe-area-inset-bottom, 0px); }
+    .top { top: calc(10px + env(safe-area-inset-top, 0px)); left: 10px; right: 10px; }
+    .seg { width: 100%; }
+    .seg button { flex: 1; padding: 8px 4px; font-size: 12px; }
+    .stage { top: calc(60px + env(safe-area-inset-top, 0px)); left: 12px; right: 12px;
+      bottom: calc(var(--sheet-closed) + 112px + var(--safe-b)); transition: bottom .45s cubic-bezier(.3,1.1,.4,1); }
+    #view { border-radius: 12px; }
+    .side { top: auto; left: 8px; right: 8px; bottom: calc(8px + var(--safe-b)); width: auto;
+      height: var(--sheet-closed); overflow: hidden; border-radius: 24px; padding: 0 14px 12px;
+      transition: height .45s cubic-bezier(.3,1.1,.4,1), background .6s, color .4s; }
+    .grab { display: flex; justify-content: center; align-items: center; width: 100%; height: 22px; border: 0; padding: 0;
+      background: none; cursor: grab; position: sticky; top: 0; z-index: 2; touch-action: none; }
+    .grab span { width: 38px; height: 5px; border-radius: 3px; background: var(--ink3); }
+    .dock { left: 8px; right: 8px; bottom: calc(var(--sheet-closed) + 16px + var(--safe-b)); transform: none; max-width: none;
+      padding: 6px; border-radius: 22px; transition: opacity .3s, transform .3s; }
+    .fx { flex: 0 0 auto; padding: 3px 3px 1px; gap: 4px; font-size: 10px; }
+    .fx canvas { width: 44px; height: 55px; border-radius: 11px; }
+    .fx:hover { transform: none; }
+    textarea { font-size: 16px; }    /* stops iOS zooming into the field */
+    body.sheet-open .side { height: var(--sheet-open); overflow-y: auto; }
+    body.sheet-open .dock { opacity: 0; transform: translateY(12px); pointer-events: none; }
+    body.sheet-open .stage { bottom: calc(var(--sheet-open) + 20px + var(--safe-b)); }
+  }
 </style>
 </head>
 <body>
@@ -127,6 +162,7 @@
 <main class="stage"><canvas id="view"></canvas></main>
 
 <aside class="side glass">
+  <button class="grab" id="grab" aria-label="展開參數"><span></span></button>
   <div class="actions">
     <label class="pill">上傳照片<input id="photoFile" type="file" accept="image/*" hidden></label>
     <button class="pill primary" id="export">匯出 PNG</button>
@@ -325,7 +361,7 @@ const S = {
   },
   punch: { holes: 120, holeSize: 12, bg: 0, seed: 1 },
   shadow: { threshold: 70, size: 18, pair: 0 },
-  knit: { grid: 24, sym: 'none', stitch: 'knit', rot: 0, zoom: 1, offX: 0, offY: 0, cut: 0, main: true, fill: true },
+  knit: { grid: 24, sym: 'none', stitch: 'square', rot: 0, zoom: 1, offX: 0, offY: 0, cut: 0, main: true, fill: true },
   fp: Object.fromEntries(Object.keys(FILTERS).map(id => [id, filterDefaults(id)])),
 };
 const LAYOUT_NAMES = { punch: 'Photo Punch', shadow: 'Shadow Text', knit: 'Pixel Knit' };
@@ -678,18 +714,19 @@ function drawStitch(x, cx, cy, s, col) {
   const h = s * .88 / 2;
   x.fillStyle = col;
   switch (S.knit.stitch) {
-    case 'square': x.fillRect(cx - h, cy - h, h * 2, h * 2); break;
+    case 'square': { const p = s * .46; x.fillRect(cx - p, cy - p, p * 2, p * 2); break; }
     case 'round': x.beginPath(); x.arc(cx, cy, h, 0, Math.PI * 2); x.fill(); break;
     case 'cross':
       x.strokeStyle = col; x.lineWidth = s * .23; x.lineCap = 'round'; x.beginPath();
       x.moveTo(cx - h * .8, cy - h * .8); x.lineTo(cx + h * .8, cy + h * .8);
       x.moveTo(cx + h * .8, cy - h * .8); x.lineTo(cx - h * .8, cy + h * .8); x.stroke(); break;
-    default:
-      for (const side of [-1, 1]) {
-        x.save(); x.translate(cx + side * h * .46, cy); x.rotate(side * .5);
-        const gr = x.createLinearGradient(0, -h, 0, h); gr.addColorStop(0, shade(col, 1.12)); gr.addColorStop(1, shade(col, .82));
-        x.fillStyle = gr; x.beginPath(); x.ellipse(0, 0, h * .5, h * 1.02, 0, 0, Math.PI * 2); x.fill(); x.restore();
-      }
+    case 'knit': {
+      // a knitted "V": two slanted legs meeting at the bottom, with a gap between them
+      const gr = x.createLinearGradient(0, cy - h, 0, cy + h); gr.addColorStop(0, shade(col, 1.1)); gr.addColorStop(1, shade(col, .85));
+      x.strokeStyle = gr; x.lineWidth = s * .26; x.lineCap = 'round'; x.beginPath();
+      for (const side of [-1, 1]) { x.moveTo(cx + side * h * .7, cy - h * .72); x.lineTo(cx + side * s * .07, cy + h * .72); }
+      x.stroke(); break;
+    }
   }
 }
 function drawMotif(x, cells, cx, cy, size, colorFn, shadow) {
@@ -813,7 +850,7 @@ const LAYOUT_UI = {
     ctlToggle('只留主體', 'knit.main'), ctlToggle('填滿孔洞', 'knit.fill'),
     ctlRange('格數', 'knit.grid', 12, 48, 1),
     ctlSeg('對稱', 'knit.sym', [['none', '無'], ['h', '鏡像'], ['k6', '雪花'], ['k8', '萬花筒']]),
-    ctlSeg('針目', 'knit.stitch', [['knit', '針織'], ['square', '方格'], ['round', '圓點'], ['cross', '十字']]),
+    ctlSeg('針目', 'knit.stitch', [['square', '像素'], ['round', '圓點'], ['cross', '十字'], ['knit', '針織']]),
     ctlButton('隨機花樣', shuffleKnit)],
 };
 function buildInspector() {
@@ -911,10 +948,27 @@ addEventListener('drop', e => {
   e.preventDefault(); document.body.classList.remove('dragging');
   const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/')); if (f) loadFile(f, setPhoto);
 });
-$('#export').onclick = () => view.toBlob(b => {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `${S.layout}-${S.filter}.png`; a.click();
+$('#export').onclick = () => view.toBlob(async b => {
+  const name = `${S.layout}-${S.filter}.png`, file = new File([b], name, { type: 'image/png' });
+  // phones: open the share sheet so the image can go straight to Photos
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 }, 'image/png');
+
+// bottom sheet on phones: tap the handle to toggle, or swipe it up / down
+const grab = $('#grab'), sideEl = $('.side');
+let grabY = null;
+const setSheet = open => { document.body.classList.toggle('sheet-open', open); if (!open) sideEl.scrollTop = 0; };
+grab.addEventListener('pointerdown', e => { grabY = e.clientY; grab.setPointerCapture(e.pointerId); });
+grab.addEventListener('pointerup', e => {
+  if (grabY === null) return;
+  const dy = e.clientY - grabY; grabY = null;
+  setSheet(Math.abs(dy) < 8 ? !document.body.classList.contains('sheet-open') : dy < 0);
+});
+sideEl.addEventListener('transitionend', e => { if (e.target === sideEl && e.propertyName === 'height') adaptGlass(); });
 
 // ================= demo images =================
 function demoPhoto() {
