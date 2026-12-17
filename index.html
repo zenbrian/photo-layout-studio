@@ -355,8 +355,8 @@ const filterDefaults = id => Object.fromEntries(FILTERS[id].ui.map(c => [c[0], c
 const S = {
   layout: 'punch', filter: 'none',
   text: {
-    punch: 'BERRY 漿果',
-    shadow: 'In the late hours of December the shadows gather slowly, pooling in the hollows of every surface. Light retreats across the frost, and what remains is a quiet dark where words can settle.',
+    punch: 'HELLO 你好',
+    shadow: 'Late in the afternoon the street empties and the light comes in low, stretching every shadow across the warm asphalt. Two figures walk hand in hand toward the trees, and the shapes they cast grow long and quiet, carrying the day a little further before it ends.',
     knit: 'Pixel knit pattern / A little catalyst for big ideas',
   },
   punch: { holes: 120, holeSize: 12, bg: 0, seed: 1 },
@@ -366,7 +366,7 @@ const S = {
 };
 const LAYOUT_NAMES = { punch: 'Photo Punch', shadow: 'Shadow Text', knit: 'Pixel Knit' };
 const view = $('#view');
-let photo = null, photoId = 0, A = null, pat = null, patId = 0;
+let photo = null, photoId = 0, photoSeq = 0, A = null, pat = null, patId = 0;
 
 // ================= photo analysis =================
 function analysePhoto() {
@@ -854,6 +854,7 @@ const LAYOUT_UI = {
     ctlButton('隨機花樣', shuffleKnit)],
 };
 function buildInspector() {
+  if (!A) return;
   const ls = $('#layoutSec'); ls.innerHTML = `<h3>${LAYOUT_NAMES[S.layout]}</h3>`;
   LAYOUT_UI[S.layout]().forEach(c => ls.appendChild(c));
   const f = FILTERS[S.filter], fs = $('#filterSec');
@@ -866,7 +867,7 @@ const seg = $('#layoutSeg'), thumb = seg.querySelector('.thumb');
 function moveThumb() { const b = seg.querySelector('.on'); thumb.style.width = b.offsetWidth + 'px'; thumb.style.transform = `translateX(${b.offsetLeft}px)`; }
 seg.querySelectorAll('button').forEach(b => b.onclick = () => {
   S.layout = b.dataset.v; seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-  moveThumb(); buildInspector(); render();
+  moveThumb(); usePhoto(photoForLayout()); buildInspector(); render();
 });
 
 // ================= backdrop & adaptive glass =================
@@ -936,11 +937,19 @@ function buildDock() {
 
 // ================= loading & export =================
 function loadFile(file, cb) { const url = URL.createObjectURL(file), img = new Image(); img.onload = () => { cb(img); URL.revokeObjectURL(url); }; img.src = url; }
-function setPhoto(img) {
-  photo = toCanvas(img, 1600); photoId++; filteredKey = ''; shadowKey = '';
-  S.punch.bg = Math.min(S.punch.bg, 2);
-  analysePhoto(); buildDock(); buildInspector(); paintBackdrop(); render();
+// each layout opens with its own sample photo; once the user uploads one, every layout uses it
+const samplePhotos = {}, photoInfo = new Map();
+let userPhoto = null;
+const photoForLayout = () => userPhoto || samplePhotos[S.layout];
+function usePhoto(c) {
+  if (!c || c === photo) return;
+  photo = c;
+  let info = photoInfo.get(c);
+  if (!info) { photoId = ++photoSeq; analysePhoto(); info = { id: photoId, A }; photoInfo.set(c, info); }
+  photoId = info.id; A = info.A; filteredKey = ''; shadowKey = '';
+  buildDock(); paintBackdrop();
 }
+function setPhoto(img) { userPhoto = toCanvas(img, 1600); usePhoto(userPhoto); buildInspector(); render(); }
 $('#photoFile').onchange = e => e.target.files[0] && loadFile(e.target.files[0], setPhoto);
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
@@ -1014,9 +1023,23 @@ function demoPattern() {
   return c;
 }
 
-pat = demoPattern();
-setPhoto(demoPhoto());
-moveThumb();
+// sample images; pages opened straight from disk can't read their pixels, so fall back to drawn demos
+function loadAsset(src) {
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => { const c = toCanvas(img, 1600); try { c.getContext('2d').getImageData(0, 0, 1, 1); res(c); } catch (e) { res(null); } };
+    img.onerror = () => res(null);
+    img.src = src;
+  });
+}
+(async () => {
+  const [subject, street, breakfast] = await Promise.all(
+    ['assets/punch-subject.webp', 'assets/shadow-street.jpg', 'assets/knit-breakfast.jpg'].map(loadAsset));
+  const demo = demoPhoto();
+  samplePhotos.punch = subject || demo; samplePhotos.shadow = street || demo; samplePhotos.knit = breakfast || demo;
+  pat = subject || demoPattern();
+  usePhoto(photoForLayout()); buildInspector(); render(); moveThumb();
+})();
 </script>
 </body>
 </html>
